@@ -34,4 +34,4 @@ mkdir -p "$d"
 gh run download "$run" --repo "$main" --name release-assets --dir "$d/all" || die "downloading the artifact failed"
 find "$d/all" -maxdepth 1 \( -name '*.deb' -o -name '*.rpm' -o -name SHA256SUMS \) -exec mv {} "$d/" \;
 rm -rf "$d/all"
-sh "$here/verify-files.sh" "$d" "$main" .github/workflows/release.yml "$ref"
+sh "$here/verify-files.sh" "$d" "$main" .github/workflows/release.yml "$ref" "$sha"

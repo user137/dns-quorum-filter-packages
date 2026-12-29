@@ -1,6 +1,6 @@
 name: Selftest
 
-# The whole pipeline on stand-in packages with a throwaway key generated in
+# Signing, the reuse check, the site build and the client tests on stand-in packages with a throwaway key generated in
 # the job: no production key, no release, nothing deployed.
 on:
   push:
@@ -46,8 +46,20 @@ jobs:
           GPG_SIGNING_KEY=$(gpg --batch --pinentry-mode loopback --passphrase-file "$GNUPGHOME/pass" --armor --export-secret-keys)
           export GPG_PASSPHRASE GPG_SIGNING_KEY
           umask 022
+          mkdir unsigned
+          cp fixtures/*.rpm unsigned/
           docker run --rm -e GPG_SIGNING_KEY -e GPG_PASSPHRASE -v "$PWD:/w" -w /w "$FEDORA" sh -euc \
             'dnf install -y -q rpm-sign gnupg2 && sh scripts/sign-rpms.sh test-key.asc fixtures'
+          # A kept signed file must be the same build as the release file of that name.
+          docker run --rm -v "$PWD:/w" -w /w "$FEDORA" sh scripts/check-reused.sh test-key.asc unsigned fixtures
+          mkdir other
+          cp fixtures/dqf-fixture-1.1-1.x86_64.rpm other/dqf-fixture-1.0-1.x86_64.rpm
+          if docker run --rm -v "$PWD:/w" -w /w "$FEDORA" sh scripts/check-reused.sh test-key.asc unsigned other; then
+            echo "::error::check-reused.sh accepted another build under a release's file name"; exit 1
+          fi
+          if docker run --rm -v "$PWD:/w" -w /w "$FEDORA" sh scripts/check-reused.sh key.asc unsigned fixtures; then
+            echo "::error::check-reused.sh accepted a signature by another key"; exit 1
+          fi
           # The production public key does not match this secret: the build must refuse.
           if docker run --rm -e GPG_SIGNING_KEY -e GPG_PASSPHRASE -v "$PWD:/w" -w /w "$UBUNTU" sh -euc \
             'apt-get update -q && apt-get install -y -q gnupg apt-utils createrepo-c > /dev/null && sh scripts/build-site.sh key.asc fixtures /tmp/site http://selftest.invalid'; then

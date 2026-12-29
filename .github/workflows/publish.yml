@@ -85,6 +85,10 @@ jobs:
           {
             echo "### Release files (rpm already signed in an earlier run are reused, not signed again)"
             echo
+            for c in in/*/COMMIT; do
+              [ -e "$c" ] && echo "- $(basename "$(dirname "$c")"): commit \`$(cat "$c")\` (on main)"
+            done
+            echo
             echo '| Release | File | SHA-256 |'
             echo '|---|---|---|'
             for f in in/*/*.deb in/*/*.rpm; do
@@ -100,7 +104,8 @@ jobs:
 
   sign-release:
     needs: fetch
-    if: needs.fetch.outputs.mode == 'tag'
+    # The production key signs only what main's own workflow file says.
+    if: needs.fetch.outputs.mode == 'tag' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: publish
     permissions:
@@ -126,9 +131,12 @@ jobs:
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
         run: |
           set -eu
+          # Packages are installed before the secrets enter the container.
+          cid=$(docker run -d -v "$PWD:/w" -w /w "$FEDORA" sleep infinity)
+          trap 'docker rm -f "$cid" > /dev/null' EXIT
+          docker exec "$cid" dnf install -y -q rpm-sign gnupg2
           for d in new/*/; do
-            docker run --rm -e GPG_SIGNING_KEY -e GPG_PASSPHRASE -v "$PWD:/w" -w /w "$FEDORA" sh -euc \
-              'dnf install -y -q rpm-sign gnupg2 && sh scripts/sign-rpms.sh key.asc "$0"' "$d"
+            docker exec -e GPG_SIGNING_KEY -e GPG_PASSPHRASE "$cid" sh scripts/sign-rpms.sh key.asc "$d"
           done
       - if: hashFiles('new/**/*.rpm') != ''
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -148,6 +156,14 @@ jobs:
             mkdir -p "signed/$tag"
             cp "$d"*.rpm "signed/$tag/"
           done
+      - name: Check the kept signed files
+        if: hashFiles('signed/**/*.rpm') != ''
+        run: |
+          set -eu
+          for d in signed/*/; do
+            tag=$(basename "$d")
+            docker run --rm -v "$PWD:/w" -w /w "$FEDORA" sh scripts/check-reused.sh key.asc "in/$tag" "$d"
+          done
       - name: Build the site
         env:
           GPG_SIGNING_KEY: ${{ secrets.GPG_SIGNING_KEY }}
@@ -155,10 +171,14 @@ jobs:
         run: |
           set -eu
           mkdir stage
-          cp in/*/*.deb stage/
-          cp signed/*/*.rpm stage/
-          docker run --rm -e GPG_SIGNING_KEY -e GPG_PASSPHRASE -v "$PWD:/w" -w /w "$UBUNTU" sh -euc \
-            'apt-get update -q && apt-get install -y -q gnupg apt-utils createrepo-c > /dev/null && sh scripts/build-site.sh key.asc stage site "$0"' "$BASE_URL"
+          for f in in/*/*.deb signed/*/*.rpm; do
+            [ ! -e "stage/$(basename "$f")" ] || { echo "::error::$(basename "$f") is in two releases"; exit 1; }
+            cp "$f" stage/
+          done
+          cid=$(docker run -d -v "$PWD:/w" -w /w "$UBUNTU" sleep infinity)
+          trap 'docker rm -f "$cid" > /dev/null' EXIT
+          docker exec "$cid" sh -euc 'apt-get update -q && apt-get install -y -q gnupg apt-utils createrepo-c > /dev/null'
+          docker exec -e GPG_SIGNING_KEY -e GPG_PASSPHRASE "$cid" sh scripts/build-site.sh key.asc stage site "$BASE_URL"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: site

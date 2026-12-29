@@ -4,7 +4,9 @@
 # and verifies each (verify-files.sh). Releases without Linux packages (before
 # T-313) are skipped. Pre-release tags (with "-") are never taken. With
 # DEPLOY=true, <tag> must be the newest such release: an older tag would drop
-# newer versions from the repository. Needs gh and GH_TOKEN.
+# newer versions from the repository. Each tag's commit must be on main (an
+# attestation names the tag, and a tag can point anywhere); it is written to
+# <out>/<tag>/COMMIT. Needs gh and GH_TOKEN.
 # Usage: fetch-release.sh <tag> <out> <keep>
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -42,11 +44,18 @@ for t in $tags; do
         continue
     fi
     echo "$assets" | grep -qx SHA256SUMS || die "$t has no SHA256SUMS"
+    sha=$(gh api "repos/$main/commits/$t" --jq .sha) || die "resolving $t failed"
+    on_main=$(gh api "repos/$main/compare/main...$sha" --jq .status) || die "comparing $t with main failed"
+    case "$on_main" in
+    identical | behind) ;;
+    *) die "$t ($sha) is not on main ($on_main)" ;;
+    esac
     d=$out/$t
     mkdir -p "$d"
+    echo "$sha" > "$d/COMMIT"
     gh release download "$t" --repo "$main" --dir "$d" --pattern '*.deb' --pattern '*.rpm' --pattern SHA256SUMS ||
         die "downloading $t failed"
-    sh "$here/verify-files.sh" "$d" "$main" .github/workflows/release.yml "refs/tags/$t"
+    sh "$here/verify-files.sh" "$d" "$main" .github/workflows/release.yml "refs/tags/$t" "$sha"
     taken=$((taken + 1))
 done
 [ "$taken" -gt 0 ] || die "no release with Linux packages"
