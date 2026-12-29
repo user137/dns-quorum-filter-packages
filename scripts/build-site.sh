@@ -12,6 +12,7 @@
 # Usage: build-site.sh <public-key-file> <packages-dir> <site-dir> <base-url>
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=scripts/lib.sh
 . "$here/lib.sh"
 [ $# -eq 4 ] || die "usage: build-site.sh <public-key-file> <packages-dir> <site-dir> <base-url>"
 pub=$1
@@ -28,7 +29,7 @@ import_key "$pub"
 trap forget_key EXIT
 
 mkdir -p "$site/apt/pool/main" "$site/rpm"
-cp "$pub" "$site/key.asc"
+install -m 0644 "$pub" "$site/key.asc"
 site=$(cd "$site" && pwd)
 
 debs=0
@@ -81,4 +82,5 @@ for t in apt/dns-quorum-filter.sources rpm/dns-quorum-filter.repo index.html; do
     sed -e "s|@BASE@|$base|g" -e "s|@FPR@|$FPR|g" -e "s|@FPR_SPACED@|$spaced|g" \
         "$here/../templates/$(basename "$t")" > "$site/$t"
 done
+chmod -R a+rX "$site"
 echo "site: $debs .deb, $rpms .rpm, key $FPR"

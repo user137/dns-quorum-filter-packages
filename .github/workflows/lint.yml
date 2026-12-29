@@ -15,7 +15,7 @@ jobs:
         with:
           persist-credentials: false
       - name: shellcheck
-        run: shellcheck --shell=sh scripts/*.sh
+        run: shellcheck -x --shell=sh scripts/*.sh
       - name: actionlint
         run: |
           set -eu

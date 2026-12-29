@@ -6,6 +6,7 @@
 # Usage: verify-files.sh <dir> <repo> <workflow-path> <source-ref>
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=scripts/lib.sh
 . "$here/lib.sh"
 [ $# -eq 4 ] || die "usage: verify-files.sh <dir> <repo> <workflow-path> <source-ref>"
 dir=$1

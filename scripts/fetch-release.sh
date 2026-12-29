@@ -8,6 +8,7 @@
 # Usage: fetch-release.sh <tag> <out> <keep>
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=scripts/lib.sh
 . "$here/lib.sh"
 [ $# -eq 3 ] || die "usage: fetch-release.sh <tag> <out> <keep>"
 tag=$1

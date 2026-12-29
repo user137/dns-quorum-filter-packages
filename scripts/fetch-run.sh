@@ -5,6 +5,7 @@
 # Usage: fetch-run.sh <run-id> <out>
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=scripts/lib.sh
 . "$here/lib.sh"
 [ $# -eq 2 ] || die "usage: fetch-run.sh <run-id> <out>"
 run=$1

@@ -5,6 +5,7 @@
 # Usage: sign-rpms.sh <public-key-file> <dir>
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=scripts/lib.sh
 . "$here/lib.sh"
 [ $# -eq 2 ] || die "usage: sign-rpms.sh <public-key-file> <dir>"
 pub=$1
