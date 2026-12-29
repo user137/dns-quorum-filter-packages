@@ -18,15 +18,21 @@ for d in "$in"/*/; do
     tag=$(basename "$d")
     set -- "$d"*.rpm
     [ -e "$1" ] || continue
-    if gh release view "$tag" --repo "$self" > /dev/null 2>&1; then
+    if err=$(gh release view "$tag" --repo "$self" 2>&1 > /dev/null); then
         mkdir -p "$signed/$tag"
         gh release download "$tag" --repo "$self" --dir "$signed/$tag" --pattern '*.rpm' --pattern SHA256SUMS ||
             die "downloading the signed $tag failed"
         sh "$here/verify-files.sh" "$signed/$tag" "$self" .github/workflows/publish.yml refs/heads/main
+        # The kept release must hold exactly this release's .rpm files.
+        want=$(cd "$d" && ls -- *.rpm | sort)
+        got=$(cd "$signed/$tag" && ls -- *.rpm | sort)
+        [ "$want" = "$got" ] || die "the signed release $tag holds other .rpm files than $tag; delete it to sign again"
         echo "reuse signed $tag"
-    else
+    elif echo "$err" | grep -qi 'release not found'; then
         mkdir -p "$new/$tag"
         cp "$@" "$new/$tag/"
         echo "sign $tag"
+    else
+        die "looking up the signed release $tag failed: $err"
     fi
 done

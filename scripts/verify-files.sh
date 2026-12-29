@@ -22,7 +22,7 @@ for f in "$dir"/*.deb "$dir"/*.rpm; do
     [ -n "$want" ] || die "$name is not in SHA256SUMS"
     got=$(sha256sum "$f" | cut -d' ' -f1)
     [ "$got" = "$want" ] || die "$name: SHA-256 $got, SHA256SUMS says $want"
-    gh attestation verify "$f" --repo "$repo" --signer-workflow "$repo/$workflow" \
+    gh attestation verify "$f" --repo "$repo" --cert-identity "https://github.com/$repo/$workflow@$ref" \
         --source-ref "$ref" --deny-self-hosted-runners > /dev/null ||
         die "$name: no valid attestation from $repo/$workflow at $ref"
     echo "verified $name ($ref)"

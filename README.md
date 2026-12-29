@@ -9,8 +9,9 @@ Install commands are on that page and in the main repository's
 ## Signing key
 
 `key.asc` — RSA 4096, no expiry, fingerprint `C1B7 FBD2 2619 C93D 3A29 2ACB C4BA 2F6A 6C61 EC92`.
-The secret key is kept offline by the maintainer; this repository's `publish` environment holds a copy with its own
-passphrase and signs only after the maintainer approves the run. A rotated or revoked key does not reach installed
+Passphrase-protected backups of the secret key are kept by the maintainer (not on a public service); this
+repository's `publish` environment holds a copy with its own passphrase and signs only after the maintainer approves
+the run. A rotated or revoked key does not reach installed
 machines by itself: an admin re-downloads `key.asc` (see the main repository's notes when that happens).
 
 ## What a publish run does (`publish.yml`)
@@ -28,6 +29,12 @@ machines by itself: an admin re-downloads `key.asc` (see the main repository's n
 
 `run_id` mode runs steps 1 and 3 on one `release.yml` run's artifact with a throwaway key; it never deploys.
 `selftest.yml` runs the whole pipeline on every push with stand-in packages and a throwaway key.
+
+## A signed release that has to be redone
+
+Signed `.rpm` files are kept as a release of this repository and reused by every later run, so their bytes never
+change. If one turns out to be wrong (the client tests fail on it, or a file is missing), delete that release and its
+tag (`gh release delete <tag> --cleanup-tag`) and run `publish.yml` again: it signs that version anew.
 
 ## Older versions
 

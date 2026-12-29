@@ -16,10 +16,12 @@ out=$2
 keep=$3
 main=${MAIN_REPO:?}
 stable='^v[0-9]+\.[0-9]+\.[0-9]+$'
+one_line "$tag"
 echo "$tag" | grep -Eq "$stable" || die "$tag is not a stable release tag (vX.Y.Z)"
 
-tags=$(gh release list --repo "$main" --limit 200 --exclude-drafts --exclude-pre-releases \
-    --json tagName --jq '.[].tagName' | grep -E "$stable" | sed 's/^v//' | sort -V -r | sed 's/^/v/')
+all=$(gh release list --repo "$main" --limit 200 --exclude-drafts --exclude-pre-releases \
+    --json tagName --jq '.[].tagName') || die "listing the releases of $main failed"
+tags=$(echo "$all" | grep -E "$stable" | sed 's/^v//' | sort -V -r | sed 's/^/v/')
 echo "$tags" | grep -qx "$tag" || die "$tag is not a published release of $main"
 newest=$(echo "$tags" | head -n 1)
 if [ "${DEPLOY:-false}" = true ] && [ "$newest" != "$tag" ]; then
@@ -47,4 +49,5 @@ for t in $tags; do
     sh "$here/verify-files.sh" "$d" "$main" .github/workflows/release.yml "refs/tags/$t"
     taken=$((taken + 1))
 done
+[ "$taken" -gt 0 ] || die "no release with Linux packages"
 echo "taken $taken release(s)"

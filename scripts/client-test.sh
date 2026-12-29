@@ -5,7 +5,7 @@
 # Env: BASE (where the site is served), PKG (package name), CHECK (a command
 # that must succeed after install, optional), PROD_BASE (the URL written in the
 # site's .sources/.repo; replaced by BASE when they differ), EXPECT_FAIL=1 (the
-# metadata is tampered with: the repository must be refused).
+# metadata is tampered with: the repository must be refused), EXPECT (see below).
 set -eu
 : "${BASE:?}" "${PKG:?}"
 PROD_BASE=${PROD_BASE:-$BASE}
@@ -23,7 +23,10 @@ if command -v apt-get > /dev/null; then
     curl -fsSL "$BASE/apt/dns-quorum-filter.sources" -o /etc/apt/sources.list.d/dns-quorum-filter.sources
     sed -i "s|$PROD_BASE|$BASE|g" /etc/apt/sources.list.d/dns-quorum-filter.sources
     if [ "${EXPECT_FAIL:-0}" = 1 ]; then
-        if apt-get update -q; then fail "apt accepted tampered metadata"; fi
+        if apt-get update -q > /tmp/update.log 2>&1; then cat /tmp/update.log; fail "apt accepted tampered metadata"; fi
+        cat /tmp/update.log
+        grep -Eq 'BADSIG|NO_PUBKEY|is not signed|signature verification failed|manipulated' /tmp/update.log ||
+            fail "apt failed, but not on the signature"
         echo "client-test: tampered metadata refused, as expected"
         exit 0
     fi
@@ -52,9 +55,14 @@ elif command -v dnf > /dev/null; then
     sed -i "s|$PROD_BASE|$BASE|g" /etc/yum.repos.d/dns-quorum-filter.repo
     if [ "${EXPECT_FAIL:-0}" = 1 ]; then
         # Fedora's default skip_if_unavailable=True would turn a refused repository into a warning.
-        if dnf -y --setopt=skip_if_unavailable=False --disablerepo='*' --enablerepo=dns-quorum-filter makecache; then
+        if dnf -y --setopt=skip_if_unavailable=False --disablerepo='*' --enablerepo=dns-quorum-filter makecache \
+            > /tmp/makecache.log 2>&1; then
+            cat /tmp/makecache.log
             fail "dnf accepted tampered metadata"
         fi
+        cat /tmp/makecache.log
+        grep -Eqi 'repomd.xml (GPG )?signature|Bad (PGP|GPG) signature' /tmp/makecache.log ||
+            fail "dnf failed, but not on the signature"
         echo "client-test: tampered metadata refused, as expected"
         exit 0
     fi
@@ -82,6 +90,14 @@ else
     fail "neither apt-get nor dnf"
 fi
 
+# EXPECT: the version the repository must offer as the newest (the live check
+# after a deploy, so a CDN still serving the previous site does not pass).
+if [ -n "${EXPECT:-}" ]; then
+    case "$newest" in
+    "$EXPECT" | "$EXPECT"-*) ;;
+    *) fail "the newest version is $newest, expected $EXPECT" ;;
+    esac
+fi
 if [ -n "${CHECK:-}" ]; then
     sh -c "$CHECK"
 fi

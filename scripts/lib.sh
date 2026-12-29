@@ -40,3 +40,11 @@ forget_key() {
 gpg_sign() {
     gpg --batch --yes --pinentry-mode loopback --passphrase-file "$PASSFILE" --local-user "$FPR" "$@"
 }
+
+# Refuses a value with a line break: grep -x checks each line on its own.
+one_line() {
+    case "$1" in
+    *'
+'*) die "the value has a line break" ;;
+    esac
+}
