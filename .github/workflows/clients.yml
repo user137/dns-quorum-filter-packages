@@ -1,0 +1,80 @@
+name: Clients
+
+# Installs from a built site (artifact of the calling run) in clean containers
+# of every supported distribution, with the README's commands, and checks that
+# tampered metadata is refused. Called by selftest.yml and publish.yml.
+on:
+  workflow_call:
+    inputs:
+      artifact:
+        type: string
+        required: true
+      package:
+        type: string
+        required: true
+      check:
+        description: 'Command that must succeed after install'
+        type: string
+        default: ''
+      prod_base:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-latest, image: 'debian:12@sha256:b67460dbc208490b4a9bc304fbf64bdbba683ac535343686e2fe5639eeffd9e6' }
+          - { runner: ubuntu-latest, image: 'debian:13@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c' }
+          - { runner: ubuntu-latest, image: 'ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09' }
+          - { runner: ubuntu-latest, image: 'ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd' }
+          - { runner: ubuntu-latest, image: 'fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c' }
+          - { runner: ubuntu-latest, image: 'rockylinux/rockylinux:8@sha256:e8a49c5403b687db05d4d67333fa45808fbe74f36e683cec7abb1f7d0f2338c6' }
+          - { runner: ubuntu-latest, image: 'rockylinux/rockylinux:9@sha256:bb5755f96bec05ff26165e779ec843d7167544be9e50770508f307019a6d05c4' }
+          - { runner: ubuntu-latest, image: 'rockylinux/rockylinux:10@sha256:d24beedc58f79b9e0e9289fedaa4fcbcbe692b1438883a86f177fd7c51053ca8' }
+          - { runner: ubuntu-24.04-arm, image: 'ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd' }
+          - { runner: ubuntu-24.04-arm, image: 'fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c' }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact }}
+          path: site
+      - name: Serve the site and a tampered copy
+        run: |
+          set -eu
+          cp -r site site-bad
+          # One changed byte in the signed text of each: signatures no longer match.
+          sed -i 's/^Origin: DNS Quorum Filter$/Origin: DNS Quorum Filtex/' site-bad/apt/dists/stable/InRelease site-bad/apt/dists/stable/Release
+          for f in site-bad/rpm/*/repodata/repomd.xml; do sed -i 's/<revision>/<revision>1/' "$f"; done
+          ! cmp -s site/apt/dists/stable/InRelease site-bad/apt/dists/stable/InRelease
+          nohup python3 -m http.server 8000 --bind 127.0.0.1 --directory site > /dev/null 2>&1 &
+          nohup python3 -m http.server 8001 --bind 127.0.0.1 --directory site-bad > /dev/null 2>&1 &
+          for port in 8000 8001; do
+            for _ in 1 2 3 4 5 6 7 8 9 10; do curl -fsS -o /dev/null "http://127.0.0.1:$port/key.asc" && break; sleep 1; done
+          done
+      - name: Install from the repository
+        env:
+          IMAGE: ${{ matrix.image }}
+          PKG: ${{ inputs.package }}
+          CHECK: ${{ inputs.check }}
+          PROD_BASE: ${{ inputs.prod_base }}
+        run: |
+          docker run --rm --network host -v "$PWD/scripts:/scripts:ro" \
+            -e BASE=http://127.0.0.1:8000 -e PKG -e CHECK -e PROD_BASE "$IMAGE" sh /scripts/client-test.sh
+      - name: Tampered metadata is refused
+        env:
+          IMAGE: ${{ matrix.image }}
+          PKG: ${{ inputs.package }}
+          PROD_BASE: ${{ inputs.prod_base }}
+        run: |
+          docker run --rm --network host -v "$PWD/scripts:/scripts:ro" \
+            -e BASE=http://127.0.0.1:8001 -e PKG -e PROD_BASE -e EXPECT_FAIL=1 "$IMAGE" sh /scripts/client-test.sh

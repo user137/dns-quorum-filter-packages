@@ -1,0 +1,49 @@
+#!/bin/sh
+# Downloads the Linux packages of the newest <keep> published releases of the
+# main repository up to and including <tag>, one directory per tag in <out>,
+# and verifies each (verify-files.sh). Releases without Linux packages (before
+# T-313) are skipped. Pre-release tags (with "-") are never taken. With
+# DEPLOY=true, <tag> must be the newest such release: an older tag would drop
+# newer versions from the repository. Needs gh and GH_TOKEN.
+# Usage: fetch-release.sh <tag> <out> <keep>
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/lib.sh"
+[ $# -eq 3 ] || die "usage: fetch-release.sh <tag> <out> <keep>"
+tag=$1
+out=$2
+keep=$3
+main=${MAIN_REPO:?}
+stable='^v[0-9]+\.[0-9]+\.[0-9]+$'
+echo "$tag" | grep -Eq "$stable" || die "$tag is not a stable release tag (vX.Y.Z)"
+
+tags=$(gh release list --repo "$main" --limit 200 --exclude-drafts --exclude-pre-releases \
+    --json tagName --jq '.[].tagName' | grep -E "$stable" | sed 's/^v//' | sort -V -r | sed 's/^/v/')
+echo "$tags" | grep -qx "$tag" || die "$tag is not a published release of $main"
+newest=$(echo "$tags" | head -n 1)
+if [ "${DEPLOY:-false}" = true ] && [ "$newest" != "$tag" ]; then
+    die "deploy needs the newest release ($newest), not $tag"
+fi
+
+mkdir -p "$out"
+taken=0
+started=false
+for t in $tags; do
+    [ "$t" = "$tag" ] && started=true
+    $started || continue
+    [ "$taken" -lt "$keep" ] || break
+    assets=$(gh release view "$t" --repo "$main" --json assets --jq '.assets[].name') || die "reading $t failed"
+    if ! echo "$assets" | grep -Eq '\.(deb|rpm)$'; then
+        echo "skip $t: no Linux packages"
+        [ "$t" != "$tag" ] || die "$tag has no Linux packages"
+        continue
+    fi
+    echo "$assets" | grep -qx SHA256SUMS || die "$t has no SHA256SUMS"
+    d=$out/$t
+    mkdir -p "$d"
+    gh release download "$t" --repo "$main" --dir "$d" --pattern '*.deb' --pattern '*.rpm' --pattern SHA256SUMS ||
+        die "downloading $t failed"
+    sh "$here/verify-files.sh" "$d" "$main" .github/workflows/release.yml "refs/tags/$t"
+    taken=$((taken + 1))
+done
+echo "taken $taken release(s)"

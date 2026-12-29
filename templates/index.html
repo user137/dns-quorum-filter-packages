@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DNS Quorum Filter — package repository</title>
+<style>
+body { font: 16px/1.5 system-ui, sans-serif; max-width: 48rem; margin: 2rem auto; padding: 0 1rem; }
+pre { background: #f4f4f4; padding: .75rem; overflow-x: auto; }
+code { font-size: .95em; }
+@media (prefers-color-scheme: dark) { body { background: #111; color: #eee; } pre { background: #222; } a { color: #8cf; } }
+</style>
+</head>
+<body>
+<h1>DNS Quorum Filter — package repository</h1>
+<p>Signed apt and dnf repositories for the server edition of
+<a href="https://github.com/user137/dns-quorum-filter">DNS Quorum Filter</a> (<code>dnsqb-service</code>).
+One static binary serves every distribution; nothing is enabled or started on install.</p>
+
+<p>Signing key: <code>@FPR_SPACED@</code> (RSA 4096, no expiry). Compare it with the fingerprint in the
+<a href="https://github.com/user137/dns-quorum-filter/blob/main/packaging/linux/README.md">package README</a>:
+<code>gpg --show-keys /etc/apt/keyrings/dns-quorum-filter.asc</code>, or the prompt dnf shows when it imports the key.</p>
+
+<h2>Debian, Ubuntu (amd64, arm64)</h2>
+<pre><code>sudo apt-get update &amp;&amp; sudo apt-get install -y ca-certificates curl
+sudo install -d -m 0755 /etc/apt/keyrings
+sudo curl -fsSL @BASE@/key.asc -o /etc/apt/keyrings/dns-quorum-filter.asc
+sudo curl -fsSL @BASE@/apt/dns-quorum-filter.sources -o /etc/apt/sources.list.d/dns-quorum-filter.sources
+sudo apt-get update &amp;&amp; sudo apt-get install dnsqb-service</code></pre>
+<p>Older version: <code>sudo apt-get install --allow-downgrades dnsqb-service=&lt;version&gt;</code>.</p>
+
+<h2>Fedora, RHEL, Rocky, Alma (x86_64, aarch64)</h2>
+<pre><code>sudo curl -fsSL @BASE@/rpm/dns-quorum-filter.repo -o /etc/yum.repos.d/dns-quorum-filter.repo
+sudo dnf install dnsqb-service</code></pre>
+<p>Older version: <code>sudo dnf downgrade dnsqb-service-&lt;version&gt;</code>.</p>
+
+<h2>Next steps</h2>
+<p>Start the service, give consent and run the self-test as the
+<a href="https://github.com/user137/dns-quorum-filter/blob/main/packaging/linux/README.md">package README</a> describes.</p>
+
+<h2>What is signed</h2>
+<ul>
+<li>apt: <code>InRelease</code> and <code>Release.gpg</code>; they carry the hash of every package. The <code>.deb</code>
+files are byte-identical to the GitHub release.</li>
+<li>dnf: every <code>.rpm</code> and <code>repomd.xml</code>. Signing adds a header, so these <code>.rpm</code> files
+differ from the GitHub release ones; their payload does not.</li>
+<li>Only files built by the project's release workflow are published: each is checked with
+<code>gh attestation verify</code> before it is signed.</li>
+</ul>
+<p>Installation is tested on Debian 12 and 13, Ubuntu 24.04 and 26.04, Fedora 45, Rocky Linux 8, 9 and 10;
+the service itself is run-tested on Ubuntu 26.04 and Fedora 45. Right after an update the content delivery
+network may serve old and new files together for a few minutes; if <code>apt-get update</code> reports a hash
+mismatch, retry later.</p>
+</body>
+</html>

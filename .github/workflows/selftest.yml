@@ -1,0 +1,115 @@
+name: Selftest
+
+# The whole pipeline on stand-in packages with a throwaway key generated in
+# the job: no production key, no release, nothing deployed.
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  FEDORA: 'fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c'
+  UBUNTU: 'ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd'
+  SELFTEST_BASE: 'http://selftest.invalid'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Stand-in packages
+        run: |
+          set -eu
+          sh scripts/make-fixtures.sh deb fixtures
+          docker run --rm -v "$PWD:/w" -w /w "$FEDORA" sh -euc \
+            'dnf install -y -q rpm-build && sh scripts/make-fixtures.sh rpm fixtures'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fixtures
+          if-no-files-found: error
+          path: fixtures/*.deb
+      - name: Sign and build the site with a throwaway key
+        run: |
+          set -eu
+          GNUPGHOME=$(mktemp -d)
+          export GNUPGHOME
+          umask 077
+          openssl rand -hex 24 > "$GNUPGHOME/pass"
+          gpg --batch --pinentry-mode loopback --passphrase-file "$GNUPGHOME/pass" \
+            --quick-gen-key "DNS Quorum Filter selftest" rsa4096 cert,sign 1d
+          gpg --armor --export > test-key.asc
+          GPG_PASSPHRASE=$(cat "$GNUPGHOME/pass")
+          GPG_SIGNING_KEY=$(gpg --batch --pinentry-mode loopback --passphrase-file "$GNUPGHOME/pass" --armor --export-secret-keys)
+          export GPG_PASSPHRASE GPG_SIGNING_KEY
+          umask 022
+          docker run --rm -e GPG_SIGNING_KEY -e GPG_PASSPHRASE -v "$PWD:/w" -w /w "$FEDORA" sh -euc \
+            'dnf install -y -q rpm-sign gnupg2 && sh scripts/sign-rpms.sh test-key.asc fixtures'
+          # The production public key does not match this secret: the build must refuse.
+          if docker run --rm -e GPG_SIGNING_KEY -e GPG_PASSPHRASE -v "$PWD:/w" -w /w "$UBUNTU" sh -euc \
+            'apt-get update -q && apt-get install -y -q gnupg apt-utils createrepo-c > /dev/null && sh scripts/build-site.sh key.asc fixtures /tmp/site http://selftest.invalid'; then
+            echo "::error::build-site.sh signed with a key that is not key.asc"; exit 1
+          fi
+          docker run --rm -e GPG_SIGNING_KEY -e GPG_PASSPHRASE -v "$PWD:/w" -w /w "$UBUNTU" sh -euc \
+            'apt-get update -q && apt-get install -y -q gnupg apt-utils createrepo-c > /dev/null && sh scripts/build-site.sh test-key.asc fixtures site "$0"' "$SELFTEST_BASE"
+          gpgconf --kill all
+          rm -rf "$GNUPGHOME"
+          find site -type f | sort
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: selftest-site
+          if-no-files-found: error
+          path: site
+
+  clients:
+    needs: build
+    uses: ./.github/workflows/clients.yml
+    with:
+      artifact: selftest-site
+      package: dqf-fixture
+      check: 'dqf-fixture | grep -qx "dqf-fixture 1.1"'
+      prod_base: 'http://selftest.invalid'
+
+  # verify-files.sh accepts only files attested by the given workflow and ref.
+  attestation:
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fixtures
+          path: one
+      - name: One attested file
+        run: |
+          set -eu
+          find one -type f ! -name 'dqf-fixture_1.0_amd64.deb' -delete
+          (cd one && sha256sum -- * > SHA256SUMS)
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: 'one/*.deb'
+      - name: Accepted for this workflow, refused for the release workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.ref }}
+        run: |
+          set -eu
+          sh scripts/verify-files.sh one "$GITHUB_REPOSITORY" .github/workflows/selftest.yml "$REF"
+          if sh scripts/verify-files.sh one user137/dns-quorum-filter .github/workflows/release.yml "$REF"; then
+            echo "::error::a file attested here passed as a release.yml file"; exit 1
+          fi
+          awk '{ print "0000000000000000000000000000000000000000000000000000000000000000  " $2 }' one/SHA256SUMS > sums
+          mv sums one/SHA256SUMS
+          if sh scripts/verify-files.sh one "$GITHUB_REPOSITORY" .github/workflows/selftest.yml "$REF"; then
+            echo "::error::a wrong SHA256SUMS line was accepted"; exit 1
+          fi
