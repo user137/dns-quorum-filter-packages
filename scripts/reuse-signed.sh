@@ -24,8 +24,8 @@ for d in "$in"/*/; do
             die "downloading the signed $tag failed"
         sh "$here/verify-files.sh" "$signed/$tag" "$self" .github/workflows/publish.yml refs/heads/main
         # The kept release must hold exactly this release's .rpm files.
-        want=$(cd "$d" && ls -- *.rpm | sort)
-        got=$(cd "$signed/$tag" && ls -- *.rpm | sort)
+        want=$(find "$d" -maxdepth 1 -name "*.rpm" -exec basename {} \; | sort)
+        got=$(find "$signed/$tag" -maxdepth 1 -name "*.rpm" -exec basename {} \; | sort)
         [ "$want" = "$got" ] || die "the signed release $tag holds other .rpm files than $tag; delete it to sign again"
         echo "reuse signed $tag"
     elif echo "$err" | grep -qi 'release not found'; then
